@@ -4,9 +4,10 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import './App.css';
 
-const API_BASE_URL = import.meta.env.DEV
-  ? 'http://localhost:5000'
-  : 'https://codelens-4640.onrender.com';
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ||
+  'https://codelens-4640.onrender.com'
+).replace(/\/+$/, '');
 
 const getStoredArray = (key) => {
   try {
@@ -114,6 +115,33 @@ print(total)`
   const [historySearch, setHistorySearch] = useState('');
   const [savedSearch, setSavedSearch] = useState('');
   const [showLanguageBreakdown, setShowLanguageBreakdown] = useState(false);
+  const [showSaveDialog, setShowSaveDialog] = useState(false);
+  const [saveTitle, setSaveTitle] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saveLoading, setSaveLoading] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [confirmDialog, setConfirmDialog] = useState(null);
+
+  useEffect(() => {
+    if (!toastMessage) return undefined;
+
+    const timer = setTimeout(() => setToastMessage(''), 3200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
+  useEffect(() => {
+    if (!showSaveDialog && !confirmDialog) return undefined;
+
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        setShowSaveDialog(false);
+        setConfirmDialog(null);
+      }
+    };
+
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [showSaveDialog, confirmDialog]);
 
   // API helper for authenticated requests.
   const authenticatedRequest = async (endpoint, options = {}, authToken = token) => {
@@ -384,7 +412,7 @@ print(total)`
       }, 20000);
 
       const response = await fetch(
-        'https://codelens-4640.onrender.com/api/explain',
+        `${API_BASE_URL}/api/explain`,
         {
           method: 'POST',
           headers: {
@@ -466,24 +494,30 @@ print(total)`
   };
 
   // Save current code with its AI analysis.
-  const handleSaveCode = async () => {
+  const handleSaveCode = () => {
     if (!code.trim()) {
-      alert('Please enter some code before saving.');
+      setToastMessage('Please enter some code before saving.');
       return;
     }
 
-    const title = window.prompt('Enter a title for your saved code:');
+    setSaveTitle(`${language} snippet`);
+    setSaveError('');
+    setShowSaveDialog(true);
+  };
 
-    if (title === null) return;
+  const submitSaveCode = async (event) => {
+    event.preventDefault();
 
-    if (!title.trim()) {
-      alert('Please enter a valid title.');
+    if (!saveTitle.trim()) {
+      setSaveError('Enter a title for this snippet.');
       return;
     }
+
+    setSaveLoading(true);
 
     const newSavedCode = {
       id: String(Date.now()),
-      title: title.trim(),
+      title: saveTitle.trim(),
       language,
       code,
       task: activeTab,
@@ -491,14 +525,14 @@ print(total)`
       date: new Date().toLocaleString(),
     };
 
-    if (isAuthenticated) {
-      try {
+    try {
+      if (isAuthenticated) {
         const savedData = await authenticatedRequest(
           '/api/user-data/saved-code',
           {
             method: 'POST',
             body: JSON.stringify({
-              title: title.trim(),
+              title: saveTitle.trim(),
               language,
               code,
               task: activeTab,
@@ -517,15 +551,18 @@ print(total)`
           normalizeSavedCode(savedItem),
           ...previous,
         ]);
-
-        alert('Code and AI analysis saved successfully!');
-      } catch (error) {
-        console.error('Saved code sync error:', error);
-        alert(error.message || 'Unable to save code to your account.');
+      } else {
+        setSavedCode((previous) => [newSavedCode, ...previous]);
       }
-    } else {
-      setSavedCode((previous) => [newSavedCode, ...previous]);
-      alert('Code and AI analysis saved successfully!');
+
+      setShowSaveDialog(false);
+      setSaveTitle('');
+      setToastMessage('Code and analysis saved.');
+    } catch (error) {
+      console.error('Saved code sync error:', error);
+      setSaveError(error.message || 'Unable to save this snippet. Please try again.');
+    } finally {
+      setSaveLoading(false);
     }
   };
 
@@ -538,7 +575,7 @@ print(total)`
           { method: 'DELETE' }
         );
       } catch (error) {
-        alert(error.message || 'Unable to delete this history entry.');
+        setToastMessage(error.message || 'Unable to delete this history entry.');
         return;
       }
     }
@@ -549,10 +586,14 @@ print(total)`
   };
 
   // Clear all History.
-  const clearAllHistory = async () => {
+  const clearAllHistory = () => {
     if (history.length === 0) return;
 
-    if (window.confirm('Delete all analysis history? This cannot be undone.')) {
+    setConfirmDialog({
+      title: 'Clear analysis history?',
+      message: 'This will permanently remove every saved analysis from your history.',
+      confirmLabel: 'Clear history',
+      onConfirm: async () => {
       if (isAuthenticated) {
         try {
           await authenticatedRequest(
@@ -560,14 +601,16 @@ print(total)`
             { method: 'DELETE' }
           );
         } catch (error) {
-          alert(error.message || 'Unable to clear account history.');
+          setToastMessage(error.message || 'Unable to clear account history.');
           return;
         }
       }
 
       setHistory([]);
       setHistorySearch('');
-    }
+      setToastMessage('Analysis history cleared.');
+      },
+    });
   };
 
   // Delete saved code.
@@ -579,7 +622,7 @@ print(total)`
           { method: 'DELETE' }
         );
       } catch (error) {
-        alert(error.message || 'Unable to delete this saved snippet.');
+        setToastMessage(error.message || 'Unable to delete this saved snippet.');
         return;
       }
     }
@@ -587,13 +630,18 @@ print(total)`
     setSavedCode((previous) =>
       previous.filter((item) => String(item.id) !== String(id))
     );
+    setToastMessage('Saved snippet deleted.');
   };
 
   // Clear all Saved Code.
-  const clearAllSavedCode = async () => {
+  const clearAllSavedCode = () => {
     if (savedCode.length === 0) return;
 
-    if (window.confirm('Delete all saved code snippets? This cannot be undone.')) {
+    setConfirmDialog({
+      title: 'Clear saved snippets?',
+      message: 'This will permanently remove every saved code snippet.',
+      confirmLabel: 'Clear snippets',
+      onConfirm: async () => {
       if (isAuthenticated) {
         try {
           await authenticatedRequest(
@@ -601,21 +649,27 @@ print(total)`
             { method: 'DELETE' }
           );
         } catch (error) {
-          alert(error.message || 'Unable to clear saved code.');
+          setToastMessage(error.message || 'Unable to clear saved code.');
           return;
         }
       }
 
       setSavedCode([]);
       setSavedSearch('');
-    }
+      setToastMessage('Saved snippets cleared.');
+      },
+    });
   };
 
   // Clear all app data.
-  const clearAllData = async () => {
-    if (window.confirm(
-      'This will permanently delete all History and Saved Code. Continue?'
-    )) {
+  const clearAllData = () => {
+    if (history.length === 0 && savedCode.length === 0) return;
+
+    setConfirmDialog({
+      title: 'Delete all app data?',
+      message: 'This will permanently delete your History and Saved Code.',
+      confirmLabel: 'Delete all data',
+      onConfirm: async () => {
       if (isAuthenticated) {
         try {
           await Promise.all([
@@ -629,7 +683,7 @@ print(total)`
             ),
           ]);
         } catch (error) {
-          alert(error.message || 'Unable to delete account data.');
+          setToastMessage(error.message || 'Unable to delete account data.');
           return;
         }
       }
@@ -639,7 +693,9 @@ print(total)`
       setHistorySearch('');
       setSavedSearch('');
       setShowLanguageBreakdown(false);
-    }
+      setToastMessage('All app data deleted.');
+      },
+    });
   };
 
   // Search History.
@@ -1663,6 +1719,149 @@ print(total)`
         </footer>
 
       </main>
+
+      {toastMessage && (
+        <div className="feedback-toast" role="status" aria-live="polite">
+          <span>{toastMessage}</span>
+          <button
+            type="button"
+            onClick={() => setToastMessage('')}
+            aria-label="Dismiss message"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {showSaveDialog && (
+        <div
+          className="dialog-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !saveLoading) {
+              setShowSaveDialog(false);
+            }
+          }}
+        >
+          <section
+            className="app-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="save-dialog-title"
+          >
+            <div className="dialog-heading">
+              <div>
+                <p className="eyebrow">SNIPPET LIBRARY</p>
+                <h2 id="save-dialog-title">Save this code</h2>
+              </div>
+              <button
+                type="button"
+                className="dialog-close"
+                aria-label="Close save dialog"
+                onClick={() => setShowSaveDialog(false)}
+                disabled={saveLoading}
+              >
+                ×
+              </button>
+            </div>
+            <p className="dialog-description">
+              Give this {language} snippet a title so you can find it later.
+            </p>
+            <form onSubmit={submitSaveCode}>
+              <label className="dialog-label" htmlFor="saved-code-title">
+                Snippet title
+                <input
+                  id="saved-code-title"
+                  className="dialog-input"
+                  value={saveTitle}
+                  onChange={(event) => {
+                    setSaveTitle(event.target.value);
+                    setSaveError('');
+                  }}
+                  autoFocus
+                  maxLength={80}
+                  placeholder="e.g. Sum a list of numbers"
+                  required
+                />
+              </label>
+              {saveError && <p className="dialog-error" role="alert">{saveError}</p>}
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  className="dialog-cancel"
+                  onClick={() => setShowSaveDialog(false)}
+                  disabled={saveLoading}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="dialog-submit"
+                  disabled={saveLoading || !saveTitle.trim()}
+                >
+                  {saveLoading ? 'Saving…' : 'Save snippet'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {confirmDialog && (
+        <div
+          className="dialog-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setConfirmDialog(null);
+          }}
+        >
+          <section
+            className="app-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            aria-describedby="confirm-dialog-description"
+          >
+            <div className="dialog-heading">
+              <div>
+                <p className="eyebrow">CONFIRM ACTION</p>
+                <h2 id="confirm-dialog-title">{confirmDialog.title}</h2>
+              </div>
+              <button
+                type="button"
+                className="dialog-close"
+                aria-label="Cancel action"
+                onClick={() => setConfirmDialog(null)}
+              >
+                ×
+              </button>
+            </div>
+            <p className="dialog-description" id="confirm-dialog-description">
+              {confirmDialog.message}
+            </p>
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="dialog-cancel"
+                onClick={() => setConfirmDialog(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="dialog-submit dialog-submit-danger"
+                onClick={async () => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  await action();
+                }}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* AUTHENTICATION MODAL */}
       {showAuth && (

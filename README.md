@@ -47,6 +47,7 @@ The platform supports guest access as well as optional user accounts, allowing r
 - Dark and light themes.
 - Responsive interface.
 - Dedicated Dashboard, Code Explainer, History, Saved Code, and Settings sections.
+- Purposeful interaction and page motion, with reduced-motion support. See [UI_MOTION_GUIDE.md](UI_MOTION_GUIDE.md) for the motion system and rules for future UI changes.
 
 ## Technology Stack
 
@@ -151,6 +152,14 @@ npm run dev
 ```
 
 Open the local URL displayed by Vite in your browser.
+
+The frontend uses the deployed CodeLens API by default, including during local development. To use a local backend instead, create a `.env.local` file in the project root with:
+
+```env
+VITE_API_BASE_URL=http://localhost:5000
+```
+
+Restart Vite after changing this value.
 
 ## Project Structure
 
